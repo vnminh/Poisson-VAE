@@ -3,7 +3,7 @@
   x        float32 [n, d_in]   encoder input (one-hot | booleans | z-scored numeric columns)
   cat      int64   [n, n_cat]  categorical targets (class index per column)
   boo      float32 [n, n_bool] boolean targets
-  num      float32 [n, n_num]  all numeric columns, transformed and z-scored (MSE targets)
+  num      float32 [n, n_num]  all numeric columns, z-scored (MSE targets)
   counts   float32 [n, n_cnt]  raw values of the count columns (Poisson / NegBin targets)
   part     str     [n]         "train" (normal, for training) | "test" (normal, held out) | "attack"
   label, category  str [n]     attack name and attack group ("normal" for benign rows)
@@ -11,9 +11,10 @@
 """
 import os
 import zipfile
+from importlib import import_module
 import numpy as np
 
-DATASETS = ("nslkdd", "cicids2017")
+DATASETS = ("nslkdd", "cicids2017", "unswnb15", "cicddos2019")
 
 
 def ensure_extracted(data_dir, name):
@@ -28,13 +29,9 @@ def ensure_extracted(data_dir, name):
 
 
 def load_dataset(name, data_dir="data"):
-    if name == "nslkdd":
-        from .nslkdd import load
-    elif name == "cicids2017":
-        from .cicids2017 import load
-    else:
+    if name not in DATASETS:
         raise ValueError(f"unknown dataset {name!r}; choose from {DATASETS}")
-    return load(data_dir)
+    return import_module(f".{name}", __package__).load(data_dir)
 
 
 def targets(D, loss):

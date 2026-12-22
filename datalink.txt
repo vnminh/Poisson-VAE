@@ -1,0 +1,15 @@
+Liên kết tải dữ liệu (chạy `bash scripts/download_data.sh` để tải tự động vào data/)
+
+1. NSL-KDD (22 MB, 2 file txt)
+   https://raw.githubusercontent.com/defcom17/NSL_KDD/master/KDDTrain+.txt
+   https://raw.githubusercontent.com/defcom17/NSL_KDD/master/KDDTest+.txt
+
+2. CIC-IDS2017 (284 MB, 8 file CSV, bản GeneratedLabelledFlows)
+   https://huggingface.co/datasets/bencorn/CICIDS2017/resolve/main/csvs/GeneratedLabelledFlows.zip
+
+3. UNSW-NB15 (12 MB, 2 file CSV đã chia sẵn train/test)
+   https://huggingface.co/datasets/Mireu-Lab/UNSW-NB15/resolve/main/Archives/UNSW-NB15.zip
+
+4. CIC-DDoS2019 (3,2 GB, 2 file zip theo ngày thu)
+   https://huggingface.co/datasets/bencorn/CICDDoS2019/resolve/main/csvs/CSV-01-12.zip
+   https://huggingface.co/datasets/bencorn/CICDDoS2019/resolve/main/csvs/CSV-03-11.zip
