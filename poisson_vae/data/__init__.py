@@ -34,10 +34,23 @@ def load_dataset(name, data_dir="data"):
     return import_module(f".{name}", __package__).load(data_dir)
 
 
-def targets(D, loss):
-    """MSE and count targets for a loss: 'mse' puts every numeric column under MSE; 'poisson' / 'negbin' move the
-    count columns to the count likelihood."""
-    if loss == "mse":
-        return D["num"], np.zeros((len(D["num"]), 0), np.float32)
-    keep = [i for i, c in enumerate(D["num_cols"]) if c not in D["count_cols"]]
-    return np.ascontiguousarray(D["num"][:, keep]), D["counts"]
+def log1p_counts(D):
+    """log(1 + count) of the count columns, z-scored with the statistics of the training rows."""
+    t = np.log1p(D["counts"].astype(np.float64))
+    tr = D["part"] == "train"
+    mu, sd = t[tr].mean(0), t[tr].std(0)
+    return ((t - mu) / np.where(sd > 0, sd, 1)).astype(np.float32)
+
+
+def count_index(D):
+    """Positions of the count columns inside D["num"]."""
+    return [D["num_cols"].index(c) for c in D["count_cols"]]
+
+
+def encoder_input(D, log1p=False):
+    """D["x"], optionally with log1p_counts in place of the z-scored raw counts. x = [one-hot | booleans | numeric]."""
+    if not log1p:
+        return D["x"]
+    x, first = D["x"].copy(), D["x"].shape[1] - D["num"].shape[1]
+    x[:, [first + i for i in count_index(D)]] = log1p_counts(D)
+    return x
