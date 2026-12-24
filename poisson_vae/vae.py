@@ -1,6 +1,7 @@
 """β-VAE of Baptiste et al. (encoder 64-32-16, 8 latent dimensions, mirrored decoder) with a selectable loss for the
 count columns. The K models of a run (one per seed) are trained together in one batched pass: each has its own weights,
 initialisation and row order, so they stay independent."""
+import os
 import time
 import numpy as np
 import torch
@@ -94,17 +95,18 @@ class BetaVAEs(nn.Module):
         return c + bo + co + train, torch.stack([c, bo, co, score], -1)
 
 
-def train_and_score(D, method, beta, seeds, epochs=200, batch_size=2048, lr=1e-3, device="cpu", log=print):
-    """Train one model per seed on the normal training rows and score every row of D.
-    Returns (S [K, N, 4] score per column group, NLL [K, N] total NLL score or None). Random numbers are always drawn
-    on the CPU, so a run does not depend on the device beyond floating-point rounding. The sampling noise is shared by
+def build(D, method, seeds):
+    n_cont, n_count = D["num"].shape[1] - len(D["count_cols"]), len(D["count_cols"])
+    return BetaVAEs(seeds, D["x"].shape[1], D["cat_sizes"], D["boo"].shape[1], n_cont, n_count, VAE_METHODS[method][0])
+
+
+def train(D, method, beta, seeds, epochs=200, batch_size=2048, lr=1e-3, device="cpu", log=print):
+    """Train one model per seed on the normal training rows. Random numbers are always drawn on the CPU, so a run does not depend on the device beyond floating-point rounding. The sampling noise is shared by
     the whole seed list: the same list gives the same numbers, a different list gives slightly different ones."""
-    loss_name, log_in = VAE_METHODS[method]
-    A = tensors(D, log_in)
-    K, N = len(seeds), len(D["part"])
+    A, K = tensors(D, VAE_METHODS[method][1]), len(seeds)
     tr = torch.from_numpy(np.where(D["part"] == "train")[0])
     X = [a[tr].to(device) for a in A]
-    m = BetaVAEs(seeds, A[0].shape[1], D["cat_sizes"], A[2].shape[1], A[3].shape[1], A[4].shape[1], loss_name).to(device)
+    m = build(D, method, seeds).to(device)
     opt = torch.optim.Adam(m.parameters(), lr=lr)
     orders = [torch.Generator().manual_seed(s) for s in seeds]
     g = torch.Generator().manual_seed(777)
@@ -121,9 +123,15 @@ def train_and_score(D, method, beta, seeds, epochs=200, batch_size=2048, lr=1e-3
             log(f"  epoch {ep + 1}/{epochs}  loss {float(l.detach()) / K:.3f}  ({time.time() - t0:.0f}s)")
     if not torch.isfinite(l):
         raise RuntimeError("non-finite loss")
+    return m
+
+
+def score(m, D, method, device="cpu"):
+    """-> (S [K, N, 4] score per column group, NLL [K, N] total NLL score or None) for every row of D"""
+    A, K, N = tensors(D, VAE_METHODS[method][1]), m.K, len(D["part"])
     g = torch.Generator().manual_seed(10_000)                                  # one latent sample per row
     S = np.zeros((K, N, 4), np.float32)
-    NLL = np.zeros((K, N), np.float32) if loss_name in ("poisson", "negbin") else None
+    NLL = np.zeros((K, N), np.float32) if m.loss in ("poisson", "negbin") else None
     with torch.no_grad():
         for b in range(0, N, 4096):
             x, *targets = [a[b:b + 4096].to(device)[None].expand(K, *a[b:b + 4096].shape) for a in A]
@@ -133,3 +141,17 @@ def train_and_score(D, method, beta, seeds, epochs=200, batch_size=2048, lr=1e-3
             if NLL is not None:
                 NLL[:, b:b + 4096] = total.cpu().numpy()
     return S, NLL
+
+
+def save_model(m, path, **config):
+    """One file per configuration: the first axis of every weight is the seed, in the order of config["seeds"]."""
+    torch.save({"config": config, "state": {k: v.cpu() for k, v in m.state_dict().items()}}, path + ".tmp")
+    os.replace(path + ".tmp", path)
+
+
+def load_model(D, path, device="cpu"):
+    """-> (model, config)"""
+    c = torch.load(path, map_location="cpu", weights_only=True)
+    m = build(D, c["config"]["method"], c["config"]["seeds"])
+    m.load_state_dict(c["state"])
+    return m.to(device), c["config"]

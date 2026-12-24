@@ -6,7 +6,8 @@
   python run.py --report runs/controls                                          tables and statistical tests
 
 --dataset and --method also restrict a preset; --seeds, --epochs and --beta override it. Finished configurations are
-skipped, so an interrupted run can simply be started again."""
+skipped, so an interrupted run can simply be started again. The β-VAE weights are saved next to the result file (.pt);
+--rescore scores them again without training."""
 import argparse
 import json
 import os
@@ -17,7 +18,7 @@ from poisson_vae.baselines import BASELINES, DETERMINISTIC, fit_score
 from poisson_vae.data import DATASETS, encoder_input, load_dataset
 from poisson_vae.report import report
 from poisson_vae.scoring import metrics, summarise
-from poisson_vae.vae import VAE_METHODS, train_and_score
+from poisson_vae.vae import VAE_METHODS, load_model, save_model, score, train
 
 BETAS = [0, 1e-5, 1e-4, 1e-3, 1e-2, 0.1, 0.5]
 TWO, CIC = ["nslkdd", "unswnb15"], ["cicids2017", "cicddos2019"]
@@ -43,6 +44,7 @@ def parse():
     p.add_argument("--threads", type=int, help="CPU threads used by PyTorch")
     p.add_argument("--data-dir", default="data")
     p.add_argument("--out", help="output folder (default runs/<preset>, or runs/custom)")
+    p.add_argument("--rescore", action="store_true", help="β-VAE: recompute the results from the saved weights, no training")
     p.add_argument("--dry-run", action="store_true", help="only list the configurations")
     p.add_argument("--report", nargs="+", metavar="DIR", help="print tables and tests for result folders, then exit")
     a = p.parse_args()
@@ -90,9 +92,12 @@ def main():
         if a.epochs and (method in VAE_METHODS or BASELINES[method]) and a.epochs != BASELINES.get(method, 200):
             name += f"_e{a.epochs}"                                   # never mixed up with a full-length run
         path = os.path.join(out, ds, name + ".json")
-        seeds = list(range(n))
+        weights, seeds = path[:-5] + ".pt", list(range(n))
+        if a.rescore and not (method in VAE_METHODS and os.path.exists(weights)):
+            print(f"no saved weights: {weights}")
+            continue
         res = json.load(open(path)) if os.path.exists(path) else {}
-        if all(str(s) in res for s in seeds):
+        if not a.rescore and all(str(s) in res for s in seeds):
             print(f"skip {path}")
             continue
         print(f"{ds} {name}  seeds 0-{n - 1}  {device}", flush=True)
@@ -102,8 +107,14 @@ def main():
             loaded, D = ds, load_dataset(ds, a.data_dir)
         t = time.time()
         if method in VAE_METHODS:                                     # all seeds are trained together
-            res = summarise(D, *train_and_score(D, method, beta, seeds, a.epochs or 200, device=device,
-                                                log=lambda s: print(s, flush=True)), seeds)
+            if a.rescore:
+                m, config = load_model(D, weights, device)
+                seeds = config["seeds"]
+            else:
+                m = train(D, method, beta, seeds, a.epochs or 200, device=device, log=lambda s: print(s, flush=True))
+                os.makedirs(os.path.dirname(weights), exist_ok=True)
+                save_model(m, weights, dataset=ds, method=method, beta=beta, seeds=seeds, epochs=a.epochs or 200)
+            res = summarise(D, *score(m, D, method, device), seeds)
             save(res, path)
         else:
             x, y = encoder_input(D, a.log1p_input), D["part"][D["part"] != "train"] == "attack"
@@ -112,7 +123,7 @@ def main():
                     res[str(s)] = {"raw": metrics(y, fit_score(method, D, x, s, a.epochs, device))}
                     save(res, path)
         v = 100 * np.array([res[str(s)]["raw"]["auroc"] for s in seeds])
-        print(f"  AUROC {v.mean():.2f}" + (f" ± {v.std(ddof=1):.2f}" if n > 1 else "") + f"  ({time.time() - t:.0f}s)  -> {path}", flush=True)
+        print(f"  AUROC {v.mean():.2f}" + (f" ± {v.std(ddof=1):.2f}" if len(v) > 1 else "") + f"  ({time.time() - t:.0f}s)  -> {path}", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Quick checks without any dataset:  python tests/test_core.py   (or pytest)"""
 import os
 import sys
+import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import torch
@@ -9,7 +10,7 @@ from poisson_vae.data import count_index, encoder_input, log1p_counts
 from poisson_vae.losses import half_deviance, negbin_nll, poisson_nll
 from poisson_vae.report import holm, permutation
 from poisson_vae.scoring import metrics, scores, summarise
-from poisson_vae.vae import VAE_METHODS, train_and_score
+from poisson_vae.vae import VAE_METHODS, load_model, save_model, score, train
 
 
 def toy(n=600, seed=0):
@@ -53,7 +54,12 @@ def test_ecdf():
 def test_vae():
     D = toy()
     for m in VAE_METHODS:
-        S, nll = train_and_score(D, m, 1e-5, [0, 1], epochs=30, batch_size=64, log=lambda s: None)
+        model = train(D, m, 1e-5, [0, 1], epochs=30, batch_size=64, log=lambda s: None)
+        S, nll = score(model, D, m)
+        with tempfile.TemporaryDirectory() as d:
+            save_model(model, os.path.join(d, "m.pt"), method=m, seeds=[0, 1])
+            loaded, _ = load_model(D, os.path.join(d, "m.pt"))
+        assert np.array_equal(score(loaded, D, m)[0], S), m
         assert S.shape == (2, 600, 4) and (nll is not None) == m.startswith(("poisson", "negbin"))
         assert min(r["raw"]["auroc"] for r in summarise(D, S, nll, [0, 1]).values()) > 0.9, m
 

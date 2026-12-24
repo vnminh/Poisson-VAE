@@ -89,6 +89,7 @@ python run.py --report runs/controls                                        # b�
 | `--device` | `auto` (dùng CUDA nếu có), `cpu`, `cuda` |
 | `--log1p-input` | dùng log(1 + x) của cột đếm làm đầu vào cho các phương pháp so sánh |
 | `--out` | thư mục kết quả (mặc định `runs/<preset>` hoặc `runs/custom`) |
+| `--rescore` | tính lại kết quả β-VAE từ trọng số đã lưu, không huấn luyện lại |
 | `--dry-run` | chỉ liệt kê các cấu hình sẽ chạy |
 
 Cấu hình nào đã có đủ kết quả thì được bỏ qua, nên có thể dừng rồi chạy tiếp.
@@ -116,6 +117,23 @@ FPR 1% và 5%:
 - `nll`: như `raw` nhưng cột đếm chấm bằng NLL thay cho deviance (chỉ Poisson và nhị thức âm)
 - `znorm`, `ecdf`: chuẩn hoá từng nhóm cột theo tập huấn luyện rồi cộng lại
 - `no_count`, `count_only`: bỏ nhóm cột đếm, hoặc chỉ dùng nhóm cột đếm
+
+### Trọng số mô hình
+
+Mỗi cấu hình β-VAE lưu thêm trọng số ở `<out>/<dataset>/<method>_b<beta>.pt`: một file chứa mô hình của mọi seed (chiều đầu của
+mỗi tensor là seed) kèm cấu hình huấn luyện. Các phương pháp so sánh không lưu mô hình. Chấm điểm lại hoặc nạp vào Python:
+
+```bash
+python run.py --dataset nslkdd --method negbin --beta 1e-5 --rescore
+```
+
+```python
+from poisson_vae.data import load_dataset
+from poisson_vae.vae import load_model, score
+D = load_dataset("nslkdd", "data")
+model, config = load_model(D, "runs/custom/nslkdd/negbin_b1e-05.pt")
+S, nll = score(model, D, config["method"])     # S: [seed, dòng, nhóm cột]
+```
 
 ## Kết quả lưu sẵn
 
